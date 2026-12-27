@@ -180,9 +180,9 @@ export function resolveAdminIdentifier(
  * Ensures post-callback redirect path stays strictly inside allowed internal admin paths.
  */
 export function sanitizeInternalNextPath(nextParam: string | null): string {
-  if (!nextParam) return "/admin";
+  if (!nextParam) return "/admin/reset-sandi";
   if (nextParam === "/admin/reset-sandi" || nextParam === "/admin") {
     return nextParam;
   }
-  return "/admin";
+  return "/admin/reset-sandi";
 }

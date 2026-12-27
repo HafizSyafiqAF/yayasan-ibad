@@ -110,8 +110,10 @@ function run() {
 
   // Open-redirect guard
   assert.equal(sanitizeInternalNextPath("/admin/reset-sandi"), "/admin/reset-sandi");
-  assert.equal(sanitizeInternalNextPath("https://evil.com"), "/admin");
-  assert.equal(sanitizeInternalNextPath("//evil.com"), "/admin");
+  assert.equal(sanitizeInternalNextPath("/admin"), "/admin");
+  assert.equal(sanitizeInternalNextPath(null), "/admin/reset-sandi");
+  assert.equal(sanitizeInternalNextPath("https://evil.com"), "/admin/reset-sandi");
+  assert.equal(sanitizeInternalNextPath("//evil.com"), "/admin/reset-sandi");
 
   console.log("admin-auth.test.ts: all assertions passed");
 }

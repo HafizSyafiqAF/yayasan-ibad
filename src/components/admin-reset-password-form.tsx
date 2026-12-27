@@ -37,11 +37,16 @@ export function AdminResetPasswordForm({
     async function checkHashRecovery() {
       try {
         const hash = window.location.hash;
-        if (!hash.includes("access_token=")) {
+        if (!hash) {
           if (active) setCheckingHash(false);
           return;
         }
         const params = new URLSearchParams(hash.replace(/^#/, ""));
+        if (params.get("error")) {
+          window.history.replaceState(null, "", window.location.pathname);
+          if (active) setCheckingHash(false);
+          return;
+        }
         const accessToken = params.get("access_token");
         const refreshToken = params.get("refresh_token");
         if (accessToken && refreshToken) {

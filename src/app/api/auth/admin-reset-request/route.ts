@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { createSupabaseServerClient } from "@/lib/supabase/server";
-import { isSupabaseConfigured } from "@/lib/env";
+import { createClient } from "@supabase/supabase-js";
+import WebSocket from "ws";
+import { getSupabaseEnv, isSupabaseConfigured } from "@/lib/env";
 import { isTrustedOrigin } from "@/lib/auth/csrf";
 import { AdminResetRequestSchema } from "@/lib/domain/admin-auth";
 import { resolveAdminEmailForLogin } from "@/lib/auth/admin-usernames";
@@ -8,7 +9,12 @@ import { checkPinRateLimit, recordPinFailure } from "@/lib/auth/pin-crypto";
 
 const NO_STORE = { "Cache-Control": "no-store, private" };
 const UNIFORM_SUCCESS_MESSAGE =
-  "Jika akun pengurus terdaftar, tautan atur ulang kata sandi telah dikirim ke alamat Gmail terkait. Periksa kotak masuk atau folder Spam.";
+  "Jika akun pengurus terdaftar, tautan atur ulang kata sandi telah dikirim ke alamat Gmail terkait. Periksa kotak masuk, Semua Email, atau folder Spam.";
+
+const realtimeTransport =
+  typeof globalThis.WebSocket === "undefined"
+    ? (WebSocket as unknown as typeof globalThis.WebSocket)
+    : undefined;
 
 function getClientIp(req: NextRequest): string {
   const fwd = req.headers.get("x-forwarded-for");
@@ -98,13 +104,69 @@ export async function POST(request: NextRequest) {
       parsed.data.identifier
     );
     if (resolvedEmail) {
-      const supabase = await createSupabaseServerClient();
+      const { url, anonKey } = getSupabaseEnv();
+      if (!url || !anonKey) {
+        return NextResponse.json(
+          { error: "Konfigurasi Supabase belum lengkap." },
+          { status: 503, headers: NO_STORE }
+        );
+      }
+
+      // Use implicit recovery flow so reset links work reliably even when opened
+      // inside mobile Gmail/WhatsApp in-app browsers (no PKCE cookie mismatch).
+      const supabase = createClient(url, anonKey, {
+        ...(realtimeTransport
+          ? { realtime: { transport: realtimeTransport } }
+          : {}),
+        auth: {
+          flowType: "implicit",
+          persistSession: false,
+          autoRefreshToken: false,
+        },
+      });
+
       const origin = getSafeSiteOrigin(request);
-      const redirectTo = `${origin}/auth/callback?next=/admin/reset-sandi`;
-      await supabase.auth.resetPasswordForEmail(resolvedEmail, { redirectTo });
+      const redirectTo = `${origin}/admin/reset-sandi`;
+      const { error } = await supabase.auth.resetPasswordForEmail(
+        resolvedEmail,
+        { redirectTo }
+      );
+
+      if (error) {
+        const errCode = String(error.code ?? "").toLowerCase();
+        const errMsg = String(error.message ?? "").toLowerCase();
+
+        if (
+          error.status === 429 ||
+          errCode.includes("rate_limit") ||
+          errMsg.includes("rate limit")
+        ) {
+          return NextResponse.json(
+            {
+              error:
+                "Batas pengiriman email sementara dari server email tercapai. Tunggu beberapa saat lalu coba lagi.",
+            },
+            { status: 429, headers: NO_STORE }
+          );
+        }
+
+        return NextResponse.json(
+          {
+            error:
+              "Server email gagal mengirim tautan reset. Periksa kembali pengaturan Custom SMTP (Host, Port, App Password) di Supabase Dashboard.",
+          },
+          { status: 502, headers: NO_STORE }
+        );
+      }
     }
   } catch {
-    // Do not expose internal errors or email existence
+    return NextResponse.json(
+      {
+        error:
+          "Gagal menghubungi server email pemulihan. Silakan coba lagi beberapa saat.",
+      },
+      { status: 502, headers: NO_STORE }
+    );
   }
 
   return NextResponse.json(
