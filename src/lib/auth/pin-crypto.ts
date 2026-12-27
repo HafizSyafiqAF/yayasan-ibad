@@ -5,7 +5,7 @@ const PIN_TOKEN_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const RATE_LIMIT_MAX_ATTEMPTS = 5;
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 
-// shortcut: in-memory rate limit store per Node instance; upgrade to Redis/Supabase table if multi-region traffic grows
+// Local in-memory fallback store used when Supabase auth_rate_limits table is not yet migrated or unreachable
 const attemptStore = new Map<string, { count: number; resetAt: number }>();
 
 export function hashPin(pin: string): string {

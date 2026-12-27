@@ -5,7 +5,7 @@ import { getSupabaseEnv, isSupabaseConfigured } from "@/lib/env";
 import { isTrustedOrigin } from "@/lib/auth/csrf";
 import { AdminResetRequestSchema } from "@/lib/domain/admin-auth";
 import { resolveAdminEmailForLogin } from "@/lib/auth/admin-usernames";
-import { checkPinRateLimit, recordPinFailure } from "@/lib/auth/pin-crypto";
+import { consumeAuthRateLimit } from "@/lib/auth/rate-limit";
 
 const NO_STORE = { "Cache-Control": "no-store, private" };
 const UNIFORM_SUCCESS_MESSAGE =
@@ -15,12 +15,6 @@ const realtimeTransport =
   typeof globalThis.WebSocket === "undefined"
     ? (WebSocket as unknown as typeof globalThis.WebSocket)
     : undefined;
-
-function getClientIp(req: NextRequest): string {
-  const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0]?.trim() || "unknown";
-  return req.headers.get("x-real-ip") || "unknown";
-}
 
 function getSafeSiteOrigin(request: NextRequest): string {
   const configured = process.env.NEXT_PUBLIC_SITE_URL?.trim();
@@ -60,21 +54,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const clientKey = `admin-reset:${getClientIp(request)}`;
-  const rate = checkPinRateLimit(clientKey);
-  if (!rate.allowed) {
-    const minutes = Math.ceil(rate.retryAfterSec / 60);
-    return NextResponse.json(
-      {
-        error: `Terlalu banyak permintaan reset kata sandi. Coba lagi dalam ${minutes} menit.`,
-      },
-      {
-        status: 429,
-        headers: { ...NO_STORE, "Retry-After": String(rate.retryAfterSec) },
-      }
-    );
-  }
-
   let body: unknown;
   try {
     body = await request.json();
@@ -96,8 +75,20 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  // Always count reset requests toward rate limit to protect email quota
-  recordPinFailure(clientKey);
+  // Always count reset requests atomically toward rate limit to protect email quota
+  const rate = await consumeAuthRateLimit("admin-reset", request);
+  if (!rate.allowed) {
+    const minutes = Math.ceil(rate.retryAfterSec / 60);
+    return NextResponse.json(
+      {
+        error: `Terlalu banyak permintaan reset kata sandi. Coba lagi dalam ${minutes} menit.`,
+      },
+      {
+        status: 429,
+        headers: { ...NO_STORE, "Retry-After": String(rate.retryAfterSec) },
+      }
+    );
+  }
 
   try {
     const resolvedEmail = await resolveAdminEmailForLogin(

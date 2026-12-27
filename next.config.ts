@@ -1,5 +1,6 @@
 import os from "node:os";
 import type { NextConfig } from "next";
+import { buildSecurityHeaders } from "./src/lib/security/headers";
 
 function getLocalDevOrigins(): string[] {
   if (process.env.NODE_ENV === "production") return [];
@@ -29,14 +30,19 @@ const nextConfig: NextConfig = {
     },
   },
   async headers() {
+    const securityHeaders = buildSecurityHeaders({
+      isProduction: process.env.NODE_ENV === "production",
+      supabaseUrl: process.env.NEXT_PUBLIC_SUPABASE_URL,
+    });
+
     return [
       {
         source: "/(.*)",
-        headers: [
-          { key: "X-Content-Type-Options", value: "nosniff" },
-          { key: "X-Frame-Options", value: "DENY" },
-          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-        ],
+        headers: securityHeaders,
+      },
+      {
+        source: "/api/(.*)",
+        headers: [{ key: "Cache-Control", value: "no-store, private" }],
       },
       {
         source: "/sw.js",

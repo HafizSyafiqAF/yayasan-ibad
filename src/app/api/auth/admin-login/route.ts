@@ -5,19 +5,12 @@ import { isTrustedOrigin } from "@/lib/auth/csrf";
 import { AdminIdentifierLoginSchema } from "@/lib/domain/admin-auth";
 import { resolveAdminEmailForLogin } from "@/lib/auth/admin-usernames";
 import {
-  checkPinRateLimit,
-  recordPinFailure,
-  resetPinRateLimit,
-} from "@/lib/auth/pin-crypto";
+  consumeAuthRateLimit,
+  resetAuthRateLimit,
+} from "@/lib/auth/rate-limit";
 
 const NO_STORE = { "Cache-Control": "no-store, private" };
 const GENERIC_AUTH_ERROR = "Username/email atau kata sandi tidak sesuai.";
-
-function getClientIp(req: NextRequest): string {
-  const fwd = req.headers.get("x-forwarded-for");
-  if (fwd) return fwd.split(",")[0]?.trim() || "unknown";
-  return req.headers.get("x-real-ip") || "unknown";
-}
 
 export async function POST(request: NextRequest) {
   if (!isTrustedOrigin(request)) {
@@ -31,21 +24,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       { error: "Konfigurasi database Supabase belum disiapkan." },
       { status: 503, headers: NO_STORE }
-    );
-  }
-
-  const clientKey = `admin-login:${getClientIp(request)}`;
-  const rate = checkPinRateLimit(clientKey);
-  if (!rate.allowed) {
-    const minutes = Math.ceil(rate.retryAfterSec / 60);
-    return NextResponse.json(
-      {
-        error: `Terlalu banyak percobaan login gagal. Coba lagi dalam ${minutes} menit.`,
-      },
-      {
-        status: 429,
-        headers: { ...NO_STORE, "Retry-After": String(rate.retryAfterSec) },
-      }
     );
   }
 
@@ -67,10 +45,23 @@ export async function POST(request: NextRequest) {
     );
   }
 
+  const rate = await consumeAuthRateLimit("admin-login", request);
+  if (!rate.allowed) {
+    const minutes = Math.ceil(rate.retryAfterSec / 60);
+    return NextResponse.json(
+      {
+        error: `Terlalu banyak percobaan login gagal. Coba lagi dalam ${minutes} menit.`,
+      },
+      {
+        status: 429,
+        headers: { ...NO_STORE, "Retry-After": String(rate.retryAfterSec) },
+      }
+    );
+  }
+
   const resolvedEmail = await resolveAdminEmailForLogin(parsed.data.identifier);
   if (!resolvedEmail) {
     // Uniform 401 prevents probing valid usernames or hidden Gmail addresses
-    recordPinFailure(clientKey);
     return NextResponse.json(
       { error: GENERIC_AUTH_ERROR },
       { status: 401, headers: NO_STORE }
@@ -87,13 +78,12 @@ export async function POST(request: NextRequest) {
     if (data?.user) {
       await supabase.auth.signOut();
     }
-    recordPinFailure(clientKey);
     return NextResponse.json(
       { error: GENERIC_AUTH_ERROR },
       { status: 401, headers: NO_STORE }
     );
   }
 
-  resetPinRateLimit(clientKey);
+  await resetAuthRateLimit("admin-login", request);
   return NextResponse.json({ ok: true }, { headers: NO_STORE });
 }
