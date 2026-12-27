@@ -1,0 +1,58 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# Testing
+/coverage
+
+# Next.js
+/.next/
+/out/
+
+# Production
+/build
+
+# Misc
+.DS_Store
+*.pem
+
+# Debug
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-debug.log*
+
+# Environment & secrets
+.env
+.env*.local
+!.env.example
+
+# Vercel
+.vercel
+
+# TypeScript
+*.tsbuildinfo
+next-env.d.ts
+
+# Private family financial spreadsheets & local migration data
+*.xlsx
+*.xls
+*.csv
+scripts/local-data/
+
+# Local assistant/tooling artifacts (never push)
+.agents/
+.claude/
+.gemini/
+.cursor/
+.windsurf/
+.taste-skill/
+AGENTS.md
+CLAUDE.md
+tasks/
