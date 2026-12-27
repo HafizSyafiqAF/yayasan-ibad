@@ -2,9 +2,9 @@ import "server-only";
 import { createSupabaseAdminClient } from "@/lib/supabase/server";
 import {
   fetchPaginatedRows,
-  getYearlyLedger,
   listFiscalYears,
 } from "@/lib/data/ledger";
+import { computeYearlyLedger } from "@/lib/domain/finance";
 import {
   projectPortalExpenseItem,
   projectPortalMonthlyRow,
@@ -84,10 +84,16 @@ export async function getPortalBalanceData(
   options?: { strictYear?: boolean }
 ): Promise<PortalBalancePayload> {
   const supabase = createSupabaseAdminClient();
-  const [fiscalYears, settings] = await Promise.all([
+  // Round 1: fetch fiscal years, public foundation settings, and categories in parallel
+  const [fiscalYears, settings, categoriesRes] = await Promise.all([
     listFiscalYears(),
     getPublicFoundationSettings(),
+    supabase.from("expense_categories").select("id, name"),
   ]);
+
+  if (categoriesRes.error) {
+    throw new Error("Gagal memuat kategori pengeluaran.");
+  }
 
   const availableYears = fiscalYears.map((fy) => fy.year);
   if (availableYears.length === 0) {
@@ -104,22 +110,75 @@ export async function getPortalBalanceData(
     throw new PortalYearNotFoundError(requestedYear ?? 0);
   }
 
-  const [{ fiscalYear, ledger }, categoriesRes, expRows] = await Promise.all([
-    getYearlyLedger(year),
-    supabase.from("expense_categories").select("id, name"),
-    fetchPaginatedRows<{ month: number; category_id: string; amount: number }>(
-      async (from, to) =>
-        supabase
-          .from("infaq_expenses")
-          .select("month, category_id, amount")
-          .eq("year", year)
-          .range(from, to)
+  const selectedFiscalYear = fiscalYears.find((fy) => fy.year === year);
+  if (!selectedFiscalYear) {
+    throw new PortalYearNotFoundError(year);
+  }
+
+  // Round 2: fetch expenses, incomes, and historical overrides in ONE parallel batch
+  const [expRows, incomeRows, overridesRes] = await Promise.all([
+    fetchPaginatedRows<{
+      month: number;
+      category_id: string;
+      amount: number;
+    }>(async (from, to) =>
+      supabase
+        .from("infaq_expenses")
+        .select("month, category_id, amount")
+        .eq("year", year)
+        .range(from, to)
     ),
+    fetchPaginatedRows<{ month: number; amount: number }>(async (from, to) =>
+      supabase
+        .from("infaq_incomes")
+        .select("month, amount")
+        .eq("year", year)
+        .range(from, to)
+    ),
+    supabase
+      .from("monthly_income_overrides")
+      .select("month, historical_amount, use_override")
+      .eq("year", year),
   ]);
 
-  if (categoriesRes.error) {
-    throw new Error("Gagal memuat kategori pengeluaran.");
+  if (overridesRes.error) {
+    throw new Error("Gagal memuat rekap historis.");
   }
+
+  const detailIncomeByMonth = new Map<number, number>();
+  for (const row of incomeRows) {
+    const m = Number(row.month);
+    detailIncomeByMonth.set(
+      m,
+      (detailIncomeByMonth.get(m) ?? 0) + Number(row.amount)
+    );
+  }
+
+  const overrideByMonth = new Map<
+    number,
+    { historical_amount: number; use_override: boolean }
+  >();
+  for (const row of overridesRes.data ?? []) {
+    overrideByMonth.set(Number(row.month), {
+      historical_amount: Number(row.historical_amount),
+      use_override: Boolean(row.use_override),
+    });
+  }
+
+  const expenseByMonth = new Map<number, number>();
+  for (const row of expRows) {
+    const m = Number(row.month);
+    expenseByMonth.set(m, (expenseByMonth.get(m) ?? 0) + Number(row.amount));
+  }
+
+  const fiscalYear = selectedFiscalYear;
+  const ledger = computeYearlyLedger({
+    year,
+    openingBalance: fiscalYear.opening_balance,
+    detailIncomeByMonth,
+    overrideByMonth,
+    expenseByMonth,
+  });
 
   const catNameById = new Map(
     (categoriesRes.data ?? []).map((c) => [String(c.id), String(c.name)])

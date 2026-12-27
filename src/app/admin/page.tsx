@@ -12,9 +12,7 @@ import {
 import { isSupabaseConfigured } from "@/lib/env";
 import { requireAdmin } from "@/lib/auth/guards";
 import { listMembersWithBranches } from "@/lib/data/members";
-import { getYearlyLedger, listFiscalYears } from "@/lib/data/ledger";
 import { getPortalBalanceData } from "@/lib/data/portal";
-import { selectPortalDisplayYear } from "@/lib/domain/portal";
 import { formatRupiah, MONTHS_SHORT_ID } from "@/lib/domain/finance";
 import { SetupNotice } from "@/components/setup-notice";
 import { AdminShell } from "@/components/admin-shell";
@@ -32,19 +30,15 @@ export default async function AdminDashboardPage() {
   }
 
   const admin = await requireAdmin();
-  const [{ members }, fiscalYears] = await Promise.all([
+  // Single parallel load: eliminates duplicate fiscal_years & yearly ledger queries
+  const [{ members }, portalBalance] = await Promise.all([
     listMembersWithBranches(),
-    listFiscalYears(),
+    getPortalBalanceData(),
   ]);
 
-  const activeYear =
-    selectPortalDisplayYear({ fiscalYears }) ??
-    fiscalYears[fiscalYears.length - 1]?.year ??
-    2026;
-  const [{ ledger }, portalBalance] = await Promise.all([
-    getYearlyLedger(activeYear),
-    getPortalBalanceData(activeYear),
-  ]);
+  const activeYear = portalBalance.year;
+  const availableYears = portalBalance.availableYears;
+  const ledger = portalBalance;
 
   const activePayers = members.filter(
     (m) => m.status === "aktif" || m.status === "aktif_kk"
@@ -316,18 +310,18 @@ export default async function AdminDashboardPage() {
             includeAdminFullExcel
           />
 
-          {fiscalYears.length > 1 && (
+          {availableYears.length > 1 && (
             <div className="flex flex-wrap items-center gap-2 text-sm text-ink-secondary">
               <span className="font-medium">Unduh Excel Lengkap tahun lain:</span>
-              {fiscalYears
-                .filter((fy) => fy.year !== activeYear)
-                .map((fy) => (
+              {availableYears
+                .filter((yr) => yr !== activeYear)
+                .map((yr) => (
                   <a
-                    key={fy.year}
-                    href={`/api/admin/export/excel?year=${fy.year}`}
+                    key={yr}
+                    href={`/api/admin/export/excel?year=${yr}`}
                     className="inline-flex min-h-11 items-center rounded-xl border border-hairline bg-surface px-3.5 font-mono text-sm font-semibold text-ink hover:border-brand hover:text-brand"
                   >
-                    Excel {fy.year}
+                    Excel {yr}
                   </a>
                 ))}
             </div>

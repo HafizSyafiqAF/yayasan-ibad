@@ -31,7 +31,10 @@ export async function listFiscalYears(): Promise<FiscalYearRecord[]> {
 }
 
 export async function fetchPaginatedRows<T>(
-  fetchPage: (from: number, to: number) => Promise<{ data: T[] | null; error: { message: string } | null }>
+  fetchPage: (
+    from: number,
+    to: number
+  ) => Promise<{ data: T[] | null; error: { message: string } | null }>
 ): Promise<T[]> {
   const result: T[] = [];
   const pageSize = 1000;
@@ -44,29 +47,40 @@ export async function fetchPaginatedRows<T>(
   return result;
 }
 
-export async function getYearlyLedger(year: number): Promise<{
+export async function getYearlyLedger(
+  year: number,
+  options?: {
+    preloadedFiscalYear?: FiscalYearRecord;
+    preloadedExpenses?: Array<{ month: number; amount: number }>;
+  }
+): Promise<{
   fiscalYear: FiscalYearRecord;
   ledger: YearlyLedgerSummary;
 }> {
   const supabase = createSupabaseAdminClient();
 
-  const { data: fyRow, error: fyErr } = await supabase
-    .from("fiscal_years")
-    .select("year, opening_balance, is_opening_locked, is_closed, notes")
-    .eq("year", year)
-    .maybeSingle();
+  let fiscalYear: FiscalYearRecord;
+  if (options?.preloadedFiscalYear && options.preloadedFiscalYear.year === year) {
+    fiscalYear = options.preloadedFiscalYear;
+  } else {
+    const { data: fyRow, error: fyErr } = await supabase
+      .from("fiscal_years")
+      .select("year, opening_balance, is_opening_locked, is_closed, notes")
+      .eq("year", year)
+      .maybeSingle();
 
-  if (fyErr || !fyRow) {
-    throw new Error(`Tahun buku ${year} tidak ditemukan.`);
+    if (fyErr || !fyRow) {
+      throw new Error(`Tahun buku ${year} tidak ditemukan.`);
+    }
+
+    fiscalYear = {
+      year: Number(fyRow.year),
+      opening_balance: Number(fyRow.opening_balance),
+      is_opening_locked: Boolean(fyRow.is_opening_locked),
+      is_closed: Boolean(fyRow.is_closed),
+      notes: String(fyRow.notes ?? ""),
+    };
   }
-
-  const fiscalYear: FiscalYearRecord = {
-    year: Number(fyRow.year),
-    opening_balance: Number(fyRow.opening_balance),
-    is_opening_locked: Boolean(fyRow.is_opening_locked),
-    is_closed: Boolean(fyRow.is_closed),
-    notes: String(fyRow.notes ?? ""),
-  };
 
   const [incomes, overrides, expenses] = await Promise.all([
     fetchPaginatedRows<{ month: number; amount: number }>(async (from, to) =>
@@ -84,19 +98,24 @@ export async function getYearlyLedger(year: number): Promise<{
         if (res.error) throw new Error("Gagal memuat rekap historis.");
         return res.data ?? [];
       }),
-    fetchPaginatedRows<{ month: number; amount: number }>(async (from, to) =>
-      supabase
-        .from("infaq_expenses")
-        .select("month, amount")
-        .eq("year", year)
-        .range(from, to)
-    ),
+    options?.preloadedExpenses
+      ? Promise.resolve(options.preloadedExpenses)
+      : fetchPaginatedRows<{ month: number; amount: number }>(async (from, to) =>
+          supabase
+            .from("infaq_expenses")
+            .select("month, amount")
+            .eq("year", year)
+            .range(from, to)
+        ),
   ]);
 
   const detailIncomeByMonth = new Map<number, number>();
   for (const row of incomes) {
     const m = Number(row.month);
-    detailIncomeByMonth.set(m, (detailIncomeByMonth.get(m) ?? 0) + Number(row.amount));
+    detailIncomeByMonth.set(
+      m,
+      (detailIncomeByMonth.get(m) ?? 0) + Number(row.amount)
+    );
   }
 
   const overrideByMonth = new Map<
@@ -141,13 +160,21 @@ export async function syncSubsequentFiscalYearOpenings(
 
   let prevClosing: number | null = null;
   for (const fy of targetYears) {
-    if (prevClosing !== null && !fy.is_opening_locked && fy.opening_balance !== prevClosing) {
+    let workingFy = fy;
+    if (
+      prevClosing !== null &&
+      !fy.is_opening_locked &&
+      fy.opening_balance !== prevClosing
+    ) {
       await supabase
         .from("fiscal_years")
         .update({ opening_balance: prevClosing })
         .eq("year", fy.year);
+      workingFy = { ...fy, opening_balance: prevClosing };
     }
-    const { ledger } = await getYearlyLedger(fy.year);
+    const { ledger } = await getYearlyLedger(workingFy.year, {
+      preloadedFiscalYear: workingFy,
+    });
     prevClosing = ledger.closingBalance;
   }
 }

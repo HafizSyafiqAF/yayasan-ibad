@@ -16,6 +16,16 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
+  // Skip remote Supabase Auth refresh completely when no Supabase session cookie exists
+  // (e.g., all Family PIN portal requests and unauthenticated page loads).
+  const hasSupabaseAuthCookie = request.cookies
+    .getAll()
+    .some((cookie) => cookie.name.startsWith("sb-"));
+
+  if (!hasSupabaseAuthCookie) {
+    return response;
+  }
+
   const supabase = createServerClient(url, anonKey, {
     ...(realtimeTransport ? { realtime: { transport: realtimeTransport } } : {}),
     cookies: {
@@ -34,7 +44,7 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  // Refresh Supabase auth token on each request
+  // Refresh Supabase auth token only for requests carrying an active Supabase cookie
   await supabase.auth.getUser();
 
   return response;

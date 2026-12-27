@@ -72,8 +72,16 @@ export async function getAdminSettingsData(): Promise<AdminSettingsPayload> {
         .select("id, name, is_active, sort_order")
         .order("sort_order", { ascending: true }),
       listFiscalYears(),
-      fetchPaginatedRows<{ category_id: string }>(async (from, to) =>
-        supabase.from("infaq_expenses").select("category_id").range(from, to)
+      fetchPaginatedRows<{
+        year: number;
+        month: number;
+        category_id: string;
+        amount: number;
+      }>(async (from, to) =>
+        supabase
+          .from("infaq_expenses")
+          .select("year, month, category_id, amount")
+          .range(from, to)
       ),
       getAdminAccountProfiles(),
     ]);
@@ -90,9 +98,18 @@ export async function getAdminSettingsData(): Promise<AdminSettingsPayload> {
   );
 
   const usageByCat = new Map<string, number>();
+  const expensesByYear = new Map<number, Array<{ month: number; amount: number }>>();
   for (const row of expenseCatRefs) {
     const id = String(row.category_id);
     usageByCat.set(id, (usageByCat.get(id) ?? 0) + 1);
+
+    const yr = Number(row.year);
+    let arr = expensesByYear.get(yr);
+    if (!arr) {
+      arr = [];
+      expensesByYear.set(yr, arr);
+    }
+    arr.push({ month: Number(row.month), amount: Number(row.amount) });
   }
 
   const categories: AdminCategorySummary[] = (categoriesRes.data ?? []).map(
@@ -107,7 +124,10 @@ export async function getAdminSettingsData(): Promise<AdminSettingsPayload> {
 
   const ledgerSummaries = await Promise.all(
     fiscalYears.map(async (fy) => {
-      const { ledger } = await getYearlyLedger(fy.year);
+      const { ledger } = await getYearlyLedger(fy.year, {
+        preloadedFiscalYear: fy,
+        preloadedExpenses: expensesByYear.get(fy.year) ?? [],
+      });
       return {
         year: fy.year,
         opening_balance: ledger.openingBalance,
