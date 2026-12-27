@@ -1,18 +1,17 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { z } from "zod";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { isAdminEmail, isSupabaseConfigured } from "@/lib/env";
 import { isTrustedOrigin } from "@/lib/auth/csrf";
+import { AdminIdentifierLoginSchema } from "@/lib/domain/admin-auth";
+import { resolveAdminEmailForLogin } from "@/lib/auth/admin-usernames";
 import {
   checkPinRateLimit,
   recordPinFailure,
   resetPinRateLimit,
 } from "@/lib/auth/pin-crypto";
 
-const LoginSchema = z.object({
-  email: z.string().trim().email("Format email tidak valid."),
-  password: z.string().min(6, "Kata sandi minimal 6 karakter."),
-});
+const NO_STORE = { "Cache-Control": "no-store, private" };
+const GENERIC_AUTH_ERROR = "Username/email atau kata sandi tidak sesuai.";
 
 function getClientIp(req: NextRequest): string {
   const fwd = req.headers.get("x-forwarded-for");
@@ -24,14 +23,14 @@ export async function POST(request: NextRequest) {
   if (!isTrustedOrigin(request)) {
     return NextResponse.json(
       { error: "Asal permintaan tidak diizinkan." },
-      { status: 403 }
+      { status: 403, headers: NO_STORE }
     );
   }
 
   if (!isSupabaseConfigured()) {
     return NextResponse.json(
       { error: "Konfigurasi database Supabase belum disiapkan." },
-      { status: 503 }
+      { status: 503, headers: NO_STORE }
     );
   }
 
@@ -43,7 +42,10 @@ export async function POST(request: NextRequest) {
       {
         error: `Terlalu banyak percobaan login gagal. Coba lagi dalam ${minutes} menit.`,
       },
-      { status: 429, headers: { "Retry-After": String(rate.retryAfterSec) } }
+      {
+        status: 429,
+        headers: { ...NO_STORE, "Retry-After": String(rate.retryAfterSec) },
+      }
     );
   }
 
@@ -53,41 +55,45 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json(
       { error: "Permintaan tidak valid." },
-      { status: 400 }
+      { status: 400, headers: NO_STORE }
     );
   }
 
-  const parsed = LoginSchema.safeParse(body);
+  const parsed = AdminIdentifierLoginSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message ?? "Data login tidak valid." },
-      { status: 400 }
+      { status: 400, headers: NO_STORE }
+    );
+  }
+
+  const resolvedEmail = await resolveAdminEmailForLogin(parsed.data.identifier);
+  if (!resolvedEmail) {
+    // Uniform 401 prevents probing valid usernames or hidden Gmail addresses
+    recordPinFailure(clientKey);
+    return NextResponse.json(
+      { error: GENERIC_AUTH_ERROR },
+      { status: 401, headers: NO_STORE }
     );
   }
 
   const supabase = await createSupabaseServerClient();
   const { data, error } = await supabase.auth.signInWithPassword({
-    email: parsed.data.email,
+    email: resolvedEmail,
     password: parsed.data.password,
   });
 
-  if (error || !data.user) {
+  if (error || !data.user || !isAdminEmail(data.user.email)) {
+    if (data?.user) {
+      await supabase.auth.signOut();
+    }
     recordPinFailure(clientKey);
     return NextResponse.json(
-      { error: "Email atau kata sandi tidak sesuai." },
-      { status: 401 }
-    );
-  }
-
-  if (!isAdminEmail(data.user.email)) {
-    await supabase.auth.signOut();
-    recordPinFailure(clientKey);
-    return NextResponse.json(
-      { error: "Akun ini tidak terdaftar sebagai pengurus (Bendahara/Ketua)." },
-      { status: 403 }
+      { error: GENERIC_AUTH_ERROR },
+      { status: 401, headers: NO_STORE }
     );
   }
 
   resetPinRateLimit(clientKey);
-  return NextResponse.json({ ok: true, email: data.user.email });
+  return NextResponse.json({ ok: true }, { headers: NO_STORE });
 }

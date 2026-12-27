@@ -1,13 +1,20 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, WarningCircle } from "@phosphor-icons/react";
+import {
+  ArrowRight,
+  Eye,
+  EyeSlash,
+  WarningCircle,
+} from "@phosphor-icons/react";
 
 export function AdminLoginForm() {
   const router = useRouter();
-  const [email, setEmail] = useState("");
+  const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -15,8 +22,8 @@ export function AdminLoginForm() {
     e.preventDefault();
     setError(null);
 
-    if (!email.trim() || !password) {
-      setError("Isi email dan kata sandi pengurus.");
+    if (identifier.trim().length < 3 || !password) {
+      setError("Isi username atau email serta kata sandi pengurus.");
       return;
     }
 
@@ -25,7 +32,10 @@ export function AdminLoginForm() {
       const res = await fetch("/api/auth/admin-login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: email.trim(), password }),
+        body: JSON.stringify({
+          identifier: identifier.trim(),
+          password,
+        }),
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
@@ -46,40 +56,66 @@ export function AdminLoginForm() {
     <form onSubmit={handleSubmit} className="space-y-4" noValidate>
       <div>
         <label
-          htmlFor="admin-email"
+          htmlFor="admin-identifier"
           className="mb-1.5 block text-[15px] font-semibold text-ink"
         >
-          Email Pengurus
+          Username atau Email Pengurus
         </label>
         <input
-          id="admin-email"
-          name="email"
-          type="email"
-          autoComplete="email"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          placeholder="bendahara@yayasan.id"
+          id="admin-identifier"
+          name="identifier"
+          type="text"
+          autoCapitalize="none"
+          autoCorrect="off"
+          autoComplete="username"
+          value={identifier}
+          onChange={(e) => setIdentifier(e.target.value)}
+          placeholder="Contoh: bendahara atau nama@gmail.com"
           className="min-h-12 w-full rounded-xl border border-border-strong bg-surface px-4 py-2.5 text-base text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
         />
       </div>
 
       <div>
-        <label
-          htmlFor="admin-password"
-          className="mb-1.5 block text-[15px] font-semibold text-ink"
-        >
-          Kata Sandi
-        </label>
-        <input
-          id="admin-password"
-          name="password"
-          type="password"
-          autoComplete="current-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          placeholder="Masukkan kata sandi"
-          className="min-h-12 w-full rounded-xl border border-border-strong bg-surface px-4 py-2.5 text-base text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
-        />
+        <div className="mb-1.5 flex items-center justify-between gap-2">
+          <label
+            htmlFor="admin-password"
+            className="block text-[15px] font-semibold text-ink"
+          >
+            Kata Sandi
+          </label>
+          <Link
+            href="/admin/lupa-sandi"
+            className="inline-flex min-h-9 items-center text-sm font-semibold text-brand underline decoration-border-strong underline-offset-4 hover:decoration-brand"
+          >
+            Lupa kata sandi?
+          </Link>
+        </div>
+        <div className="relative">
+          <input
+            id="admin-password"
+            name="password"
+            type={showPassword ? "text" : "password"}
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            placeholder="Masukkan kata sandi"
+            className="min-h-12 w-full rounded-xl border border-border-strong bg-surface py-2.5 pr-12 pl-4 text-base text-ink placeholder:text-ink-muted/70 focus:border-brand focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => setShowPassword((v) => !v)}
+            aria-label={
+              showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"
+            }
+            className="absolute top-1/2 right-1.5 inline-flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-lg text-ink-muted hover:bg-subtle hover:text-ink"
+          >
+            {showPassword ? (
+              <EyeSlash size={20} weight="regular" aria-hidden="true" />
+            ) : (
+              <Eye size={20} weight="regular" aria-hidden="true" />
+            )}
+          </button>
+        </div>
       </div>
 
       {error && (

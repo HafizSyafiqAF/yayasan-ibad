@@ -5,6 +5,10 @@ import {
   getYearlyLedger,
   listFiscalYears,
 } from "@/lib/data/ledger";
+import {
+  getAdminAccountProfiles,
+  type AdminAccountProfile,
+} from "@/lib/auth/admin-usernames";
 
 export interface AdminCategorySummary {
   id: string;
@@ -30,6 +34,7 @@ export interface AdminSettingsPayload {
   chairperson_name: string;
   treasurer_name: string;
   family_pin_version: string;
+  admin_accounts: AdminAccountProfile[];
   categories: AdminCategorySummary[];
   fiscal_years: AdminFiscalYearSummary[];
 }
@@ -51,7 +56,7 @@ export interface AuditLogRecord {
 export async function getAdminSettingsData(): Promise<AdminSettingsPayload> {
   const supabase = createSupabaseAdminClient();
 
-  const [settingsRes, categoriesRes, fiscalYears, expenseCatRefs] =
+  const [settingsRes, categoriesRes, fiscalYears, expenseCatRefs, adminAccounts] =
     await Promise.all([
       supabase
         .from("app_settings")
@@ -70,6 +75,7 @@ export async function getAdminSettingsData(): Promise<AdminSettingsPayload> {
       fetchPaginatedRows<{ category_id: string }>(async (from, to) =>
         supabase.from("infaq_expenses").select("category_id").range(from, to)
       ),
+      getAdminAccountProfiles(),
     ]);
 
   if (settingsRes.error) {
@@ -122,6 +128,7 @@ export async function getAdminSettingsData(): Promise<AdminSettingsPayload> {
       settingMap.get("chairperson_name") ?? "Hj. Lisda Novita Zahara Lu'lu",
     treasurer_name: settingMap.get("treasurer_name") ?? "Hj. Dani Rosdiani",
     family_pin_version: settingMap.get("family_pin_version") ?? "1",
+    admin_accounts: adminAccounts,
     categories,
     fiscal_years: ledgerSummaries,
   };

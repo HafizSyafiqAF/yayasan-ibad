@@ -40,6 +40,12 @@ export function SettingsManager({ initialData }: SettingsManagerProps) {
   const [revokeSessions, setRevokeSessions] = useState(true);
   const [savingPin, setSavingPin] = useState(false);
 
+  // 2b. Admin Login Usernames
+  const [adminAccounts, setAdminAccounts] = useState(
+    initialData.admin_accounts
+  );
+  const [savingUsernames, setSavingUsernames] = useState(false);
+
   // 3. Fiscal Years
   const [fiscalYears, setFiscalYears] = useState<AdminFiscalYearSummary[]>(
     initialData.fiscal_years
@@ -145,6 +151,38 @@ export function SettingsManager({ initialData }: SettingsManagerProps) {
       showError("Tidak dapat terhubung ke server.");
     } finally {
       setSavingPin(false);
+    }
+  }
+
+  async function handleSaveUsernames(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingUsernames(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/admin/settings/usernames", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ accounts: adminAccounts }),
+      });
+      const json = (await res.json()) as {
+        admin_accounts?: typeof adminAccounts;
+        error?: string;
+      };
+      if (!res.ok) {
+        showError(json.error ?? "Gagal menyimpan username pengurus.");
+        return;
+      }
+      if (json.admin_accounts) {
+        setAdminAccounts(json.admin_accounts);
+      }
+      showSuccess(
+        "Username login pengurus tersimpan. Pengurus kini bisa masuk memakai username tersebut atau tetap dengan Gmail."
+      );
+    } catch {
+      showError("Tidak dapat terhubung ke server.");
+    } finally {
+      setSavingUsernames(false);
     }
   }
 
@@ -501,6 +539,65 @@ export function SettingsManager({ initialData }: SettingsManagerProps) {
           </form>
         </section>
       </div>
+
+      {/* Section 2b: Admin Login Usernames */}
+      <section className="card-editorial rounded-[20px] p-6">
+        <h2 className="text-base font-bold text-ink">
+          Username Login Pengurus
+        </h2>
+        <p className="mt-1 text-sm text-ink-secondary">
+          Atur username singkat (misal <code className="font-mono font-semibold text-ink">bendahara</code> atau{" "}
+          <code className="font-mono font-semibold text-ink">ketua</code>) agar mudah diketik saat masuk di HP. Alamat Gmail tetap terhubung untuk reset kata sandi jika lupa.
+        </p>
+
+        <form onSubmit={handleSaveUsernames} className="mt-5 space-y-4">
+          <div className="grid gap-4 md:grid-cols-2">
+            {adminAccounts.map((acc, idx) => (
+              <div
+                key={acc.email}
+                className="rounded-2xl border border-hairline bg-canvas p-4"
+              >
+                <label
+                  htmlFor={`admin-uname-${idx}`}
+                  className="block text-sm font-semibold text-ink"
+                >
+                  Username untuk {acc.email}
+                </label>
+                <input
+                  id={`admin-uname-${idx}`}
+                  type="text"
+                  autoCapitalize="none"
+                  autoCorrect="off"
+                  value={acc.username}
+                  onChange={(e) => {
+                    const cleaned = e.target.value
+                      .toLowerCase()
+                      .replace(/[^a-z0-9._-]/g, "")
+                      .slice(0, 30);
+                    setAdminAccounts((prev) =>
+                      prev.map((row) =>
+                        row.email === acc.email
+                          ? { ...row, username: cleaned }
+                          : row
+                      )
+                    );
+                  }}
+                  placeholder="Contoh: bendahara (kosongkan jika hanya pakai Gmail)"
+                  className="mt-2 min-h-12 w-full rounded-xl border border-border-strong bg-surface px-4 font-mono text-base text-ink placeholder:font-sans placeholder:text-sm placeholder:text-ink-muted focus:border-brand focus:outline-none"
+                />
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="submit"
+            disabled={savingUsernames}
+            className="inline-flex min-h-12 items-center rounded-xl bg-brand px-5 text-[15px] font-semibold text-white transition-colors hover:bg-brand-hover disabled:opacity-50"
+          >
+            {savingUsernames ? "Menyimpan..." : "Simpan Username Pengurus"}
+          </button>
+        </form>
+      </section>
 
       {/* Section 3: Fiscal Years */}
       <section className="rounded-lg border border-hairline bg-surface p-6">
